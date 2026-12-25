@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' file:; style-src 'unsafe-inline'; img-src data:">
+<title>CSVマージ</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: light dark;
+    --bg: light-dark(#f4f6f5, #161a19); --panel: light-dark(#fff, #1f2523); --text: light-dark(#1c2422, #e6ebe9);
+    --muted: light-dark(#5b6764, #9caaa6); --line: light-dark(#d5dcda, #38423f); --accent: light-dark(#0b6b57, #5cc4aa);
+    --on-accent: light-dark(#fff, #0d1f1a); --tint: light-dark(#e6f1ee, #23332f);
+    --warn-bg: light-dark(#fdf3dc, #352c18); --err: light-dark(#b3261e, #ff9d94); }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--text); line-height: 1.6;
+    font-family: system-ui, "Yu Gothic UI", "Hiragino Sans", Meiryo, sans-serif; }
+  main { max-width: 1080px; margin: 0 auto; padding: 28px 20px 60px; }
+  h1 { font-size: 1.6rem; margin: 0; }
+  h2 { font-size: 1.05rem; margin: 0 0 12px; }
+  .lead { color: var(--muted); margin: 4px 0 20px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 18px; margin-bottom: 16px; }
+  button, select, input[type=text] { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 6px; padding: 5px 10px; max-width: 100%; }
+  button { cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; padding: 8px 20px; }
+  #drop { border: 2px dashed var(--line); border-radius: 8px; padding: 22px; text-align: center; }
+  #drop.over { border-color: var(--accent); background: var(--tint); }
+  #drop p { margin: 0 0 10px; }
+  #files { list-style: none; margin: 0; padding: 0; }
+  #files li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  #files:not(:empty) { margin-top: 10px; }
+  #files li:last-child { border-bottom: 0; padding-bottom: 0; }
+  .fname { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+  .fname small { display: block; color: var(--muted); font-weight: 400; }
+  .fwarn { flex-basis: 100%; color: var(--err); font-size: .88rem; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center; }
+  .row + .row { margin-top: 14px; }
+  .modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .modes label { display: flex; gap: 10px; border: 1px solid var(--line); border-radius: 8px; padding: 12px; cursor: pointer; }
+  .modes label:has(:checked) { border-color: var(--accent); background: var(--tint); }
+  .modes small { display: block; color: var(--muted); }
+  input[type=radio], input[type=checkbox] { accent-color: var(--accent); }
+  #status { margin: 0; }
+  #status.error { color: var(--err); }
+  .notes { background: var(--warn-bg); border-radius: 6px; margin: 12px 0 0; padding: 10px 14px 10px 32px; font-size: .92rem; overflow-wrap: anywhere; }
+  .scroll { overflow: auto; max-height: 440px; border: 1px solid var(--line); border-radius: 6px; margin-top: 12px; }
+  table { border-collapse: collapse; font-size: .88rem; }
+  th, td { padding: 5px 10px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left;
+    white-space: pre; max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+  th { position: sticky; top: 0; background: var(--tint); }
+  #confirm { background: var(--warn-bg); border-radius: 6px; padding: 12px 14px; margin-top: 14px; }
+  #confirm p { margin: 0 0 10px; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main>
+  <h1>CSVマージ</h1>
+  <p class="lead">2つ以上のCSVファイルを1つにまとめます。処理はこのブラウザの中だけで行い、ファイルはどこにも送信されません。</p>
+
+  <section>
+    <h2>1. ファイルを選ぶ</h2>
+    <div id="drop">
+      <p>ここにCSVファイルをドロップ</p>
+      <button type="button" id="pick">ファイルを選択</button>
+      <input type="file" id="input" multiple accept=".csv,.tsv,.txt,text/csv" hidden>
+    </div>
+    <ul id="files"></ul>
+  </section>
+
+  <section>
+    <h2>2. まとめ方を決める</h2>
+    <div class="modes">
+      <label><input type="radio" name="mode" value="append" checked>
+        <span>縦につなげる<small>同じ形式の表を、行として下に追加します（例: 4月分＋5月分）</small></span></label>
+      <label><input type="radio" name="mode" value="join">
+        <span>キー列で横につなげる<small>IDなどが一致する行を1行にまとめます（例: 名簿＋点数）</small></span></label>
+    </div>
+    <div class="row">
+      <label><input type="checkbox" id="header" checked> 1行目は見出し</label>
+      <label class="for-append"><input type="checkbox" id="source"> 元ファイル名の列を追加</label>
+      <label class="for-append"><input type="checkbox" id="dedupe"> 完全に同じ行は1つにする</label>
+      <label class="for-join">残す行
+        <select id="joinType">
+          <option value="left">先頭ファイルの行をすべて残す</option>
+          <option value="inner">すべてのファイルで一致した行だけ</option>
+          <option value="full">すべてのファイルの行を残す</option>
+        </select></label>
+      <label class="for-join"><input type="checkbox" id="trim" checked> キーの前後の空白を無視</label>
+    </div>
+  </section>
+
+  <section>
+    <h2>3. 確認して保存する</h2>
+    <p id="status" role="status"></p>
+    <ul id="notes" class="notes" hidden></ul>
+    <div id="preview" class="scroll" tabindex="0" role="region" aria-label="結果のプレビュー" hidden></div>
+    <div class="row" style="margin-top:16px">
+      <label>ファイル名 <input type="text" id="outName" value="merged.csv"></label>
+      <label>文字コード
+        <select id="outEnc">
+          <option value="utf-8">UTF-8（BOM付き・Excel対応）</option>
+          <option value="shift_jis">Shift_JIS</option>
+        </select></label>
+      <button type="button" class="primary" id="save" disabled>保存する</button>
+    </div>
+    <div id="confirm" role="alert" hidden>
+      <p></p>
+      <div class="row">
+        <button type="button" id="saveUtf8">UTF-8で保存する</button>
+        <button type="button" id="saveGeta">「〓」に置き換えて保存する</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script src="csv-core.js"></script>
+<script>
+'use strict';
+const PREVIEW_ROWS = 100;
+const ENCODINGS = [['utf-8', 'UTF-8'], ['shift_jis', 'Shift_JIS'], ['euc-jp', 'EUC-JP'], ['utf-16le', 'UTF-16LE'], ['utf-16be', 'UTF-16BE']];
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, ...children) => {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+};
+const mode = () => document.querySelector('input[name=mode]:checked').value;
+
+let files = [];   // { name, bytes, encoding, parsed, table, key }  key が null なら自動選択
+let result = null;
+let timer = 0;
+
+// ---- ファイルの読み込み ----
+
+async function addFiles(list) {
+  const errors = [];
+  const loaded = await Promise.all([...list].map(async (f) => {
+    try {
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      const entry = { name: f.name, bytes, encoding: CsvCore.detectEncoding(bytes), key: null };
+      parse(entry);
+      return entry;
+    } catch (e) {
+      errors.push(`「${f.name}」を読み込めませんでした`);
+      return null;
+    }
+  }));
+  files = files.concat(loaded.filter(Boolean));
+  refresh(errors);
+}
+
+function parse(entry) {
+  const text = CsvCore.decode(entry.bytes, entry.encoding);
+  entry.parsed = CsvCore.parseCsv(text, CsvCore.detectDelimiter(text));
+  entry.garbled = text.includes('\ufffd');
+  buildTable(entry);
+}
+
+function buildTable(entry) {
+  entry.table = CsvCore.toTable(entry.name, entry.parsed.rows, $('header').checked);
+  entry.key = null;
+  entry.warnings = entry.table.warnings.slice();
+  if (!entry.parsed.rows.length) entry.warnings.push('データがありません');
+  if (entry.parsed.unclosedQuote) entry.warnings.push('引用符（"）が閉じられていません。以降の行が1つの値として読み込まれている可能性があります');
+  if (entry.garbled) entry.warnings.push('読み取れない文字があります。文字コードを変更してみてください');
+}
+
+// 選ばれていないキー列を補う。見つからなければ -1
+function resolveKeys() {
+  const headers = files.map((f) => f.table.headers);
+  let first = files[0].key;
+  if (first === null) {
+    first = headers[0].findIndex((h) => h && headers.every((hs) => hs.includes(h)));
+  }
+  return files.map((f, i) => {
+    if (i === 0) return first;
+    return f.key !== null ? f.key : first < 0 ? -1 : headers[i].indexOf(headers[0][first]);
+  });
+}
+
+// ---- 表示 ----
+
+function refresh(errors = []) {
+  renderFiles();
+  const join = mode() === 'join';
+  document.querySelectorAll('.for-append').forEach((n) => { n.hidden = join; });
+  document.querySelectorAll('.for-join').forEach((n) => { n.hidden = !join; });
+  result = null;
+  $('save').disabled = true;
+  $('confirm').hidden = true;
+  $('preview').hidden = true;
+  showNotes(errors);
+  clearTimeout(timer);
+  if (files.length < 2) {
+    setStatus(files.length ? 'あと1つ以上ファイルを追加してください。' : 'ファイルを2つ以上選ぶと、ここに結果が表示されます。');
+    return;
+  }
+  setStatus('結合しています…');
+  timer = setTimeout(() => merge(errors), 20); // 先に画面を描画させる
+}
+
+function merge(errors) {
+  try {
+    const tables = files.map((f) => f.table);
+    if (mode() === 'join') {
+      const keys = resolveKeys();
+      if (keys.some((k) => k < 0)) {
+        setStatus('共通の列名が見つからないファイルがあります。上のファイル一覧で、それぞれのキー列を選んでください。', true);
+        return;
+      }
+      result = CsvCore.joinTables(tables, keys, { type: $('joinType').value, trimKeys: $('trim').checked });
+    } else {
+      result = CsvCore.appendTables(tables, { addSource: $('source').checked, dedupe: $('dedupe').checked });
+    }
+  } catch (e) {
+    setStatus(e.message, true);
+    return;
+  }
+  const total = result.rows.length;
+  setStatus(`${total.toLocaleString()}行 × ${result.headers.length}列` +
+    (total > PREVIEW_ROWS ? `（先頭${PREVIEW_ROWS}行を表示）` : ''));
+  showNotes(errors.concat(result.warnings));
+  renderPreview();
+  $('save').disabled = result.headers.length === 0;
+}
+
+function setStatus(text, error = false) {
+  $('status').textContent = text;
+  $('status').className = error ? 'error' : '';
+}
+
+function showNotes(list) {
+  $('notes').replaceChildren(...list.map((t) => el('li', { textContent: t })));
+  $('notes').hidden = !list.length;
+}
+
+function renderPreview() {
+  const head = el('tr', {}, ...result.headers.map((h) => el('th', { textContent: h, title: h, scope: 'col' })));
+  const body = result.rows.slice(0, PREVIEW_ROWS).map((r) =>
+    el('tr', {}, ...r.map((v) => el('td', { textContent: v, title: v }))));
+  $('preview').replaceChildren(el('table', {}, el('thead', {}, head), el('tbody', {}, ...body)));
+  $('preview').hidden = false;
+}
+
+function select(options, value, onchange) {
+  const s = el('select', {}, ...options.map(([v, label]) => el('option', { value: v, textContent: label })));
+  s.value = String(value);
+  s.onchange = () => onchange(s.value);
+  return s;
+}
+
+function renderFiles() {
+  const keys = mode() === 'join' && files.length ? resolveKeys() : null;
+  $('files').replaceChildren(...files.map((f, i) => {
+    const li = el('li', {}, el('span', { className: 'fname' }, f.name,
+      el('small', { textContent: `${f.table.rows.length.toLocaleString()}行 × ${f.table.headers.length}列` })));
+    if (keys) {
+      const options = f.table.headers.map((h, c) => [String(c), h || `（無名の列${c + 1}）`]);
+      if (keys[i] < 0) options.unshift(['-1', '選んでください']);
+      li.append(el('label', {}, 'キー列 ', select(options, keys[i], (v) => { f.key = v === '-1' ? null : Number(v); refresh(); })));
+    }
+    li.append(el('label', {}, '文字コード ', select(ENCODINGS, f.encoding, (v) => { f.encoding = v; parse(f); refresh(); })));
+    const move = (d) => () => { files.splice(i + d, 0, files.splice(i, 1)[0]); refresh(); };
+    const button = (text, label, disabled, onclick) => {
+      const b = el('button', { type: 'button', textContent: text, disabled, onclick });
+      b.setAttribute('aria-label', `${f.name}を${label}`);
+      return b;
+    };
+    li.append(el('span', {},
+      button('↑', '上へ移動', i === 0, move(-1)), ' ',
+      button('↓', '下へ移動', i === files.length - 1, move(1)), ' ',
+      button('削除', '一覧から削除', false, () => { files.splice(i, 1); refresh(); })));
+    for (const w of f.warnings) li.append(el('span', { className: 'fwarn', textContent: w }));
+    return li;
+  }));
+}
+
+// ---- 保存 ----
+
+function save(encoding, allowReplace = false) {
+  if (!result) return;
+  $('confirm').hidden = true;
+  const text = CsvCore.stringifyCsv($('header').checked ? result.headers : null, result.rows);
+  let bytes;
+  if (encoding === 'shift_jis') {
+    const r = CsvCore.encodeShiftJis(text);
+    if (r.unmappable.size && !allowReplace) {
+      const list = [...r.unmappable].slice(0, 20).map(([c, n]) => `${c}（${n}件）`).join('、');
+      $('confirm').querySelector('p').textContent =
+        `Shift_JISで表せない文字が${r.unmappable.size}種類あります: ${list}${r.unmappable.size > 20 ? ' など' : ''}`;
+      $('confirm').hidden = false;
+      return;
+    }
+    bytes = r.bytes;
+  } else {
+    bytes = CsvCore.encodeUtf8Bom(text);
+  }
+  let name = $('outName').value.trim() || 'merged.csv';
+  if (!/\.[^.]+$/.test(name)) name += '.csv';
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'text/csv' }));
+  const a = el('a', { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+// ---- イベント ----
+
+$('pick').onclick = () => $('input').click();
+$('input').onchange = () => { const list = [...$('input').files]; $('input').value = ''; addFiles(list); };
+// 枠の外に落としたときにブラウザがファイルを開いてしまうのを防ぐため、画面全体で受け取る
+addEventListener('dragover', (e) => { e.preventDefault(); $('drop').classList.add('over'); });
+addEventListener('dragleave', (e) => { if (!e.relatedTarget) $('drop').classList.remove('over'); });
+addEventListener('drop', (e) => {
+  e.preventDefault();
+  $('drop').classList.remove('over');
+  if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files);
+});
+document.querySelectorAll('input[name=mode]').forEach((n) => { n.onchange = () => refresh(); });
+for (const id of ['source', 'dedupe', 'joinType', 'trim']) $(id).onchange = () => refresh();
+$('header').onchange = () => { files.forEach(buildTable); refresh(); };
+$('outEnc').onchange = () => { $('confirm').hidden = true; };
+$('save').onclick = () => save($('outEnc').value);
+$('saveUtf8').onclick = () => save('utf-8');
+$('saveGeta').onclick = () => save('shift_jis', true);
+refresh();
+</script>
+</body>
+</html>
